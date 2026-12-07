@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <title>卡利追蹤 · 個人信用卡回饋與額度管理</title>
+  <meta name="description" content="個人信用卡多層次回饋計算、動態上限扣減、額度進度條與預計入帳時間軸追蹤工具（支援 iPhone PWA 與 JSON 備份）。" />
+  <meta name="theme-color" content="#FDFBF7" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="卡利追蹤" />
+
+  <link rel="manifest" href="./manifest.webmanifest?v=5" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png?v=5" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=5" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png?v=5" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="./styles.css?v=5" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="brand">
+          <img src="./icons/icon-192.png?v=5" alt="卡利追蹤圖示" class="brand-icon" width="36" height="36" />
+          <div class="brand-text">
+            <h1 class="brand-title">卡利追蹤</h1>
+            <p class="brand-subtitle">信用卡回饋與額度管理</p>
+          </div>
+        </div>
+
+        <nav class="desktop-nav" aria-label="主要導覽">
+          <button type="button" class="desktop-nav-btn is-active" data-nav="dashboard">首頁總覽</button>
+          <button type="button" class="desktop-nav-btn" data-nav="history">消費明細</button>
+          <button type="button" class="desktop-nav-btn" data-nav="cards">卡片規則</button>
+          <button type="button" class="desktop-nav-btn" data-nav="settings">備份設定</button>
+        </nav>
+
+        <div class="header-actions">
+          <div class="month-switcher" aria-label="切換統計月份">
+            <button type="button" id="btn-prev-month" class="icon-btn-sm" aria-label="上個月" title="上個月">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+            <span id="current-month-label" class="month-label">2026年12月</span>
+            <button type="button" id="btn-next-month" class="icon-btn-sm" aria-label="下個月" title="下個月">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+          </div>
+          <button type="button" id="btn-desktop-add-tx" class="btn-primary desktop-only">
+            <span>＋ 刷卡記一筆</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="app-main">
+      <section id="view-dashboard" class="app-view is-active" aria-labelledby="dashboard-heading">
+        <div id="dashboard-summary-container"></div>
+
+        <div class="section-header">
+          <div>
+            <h2 id="dashboard-heading" class="section-title">我的卡片額度</h2>
+            <p class="section-desc">點擊卡片可檢視當期消費明細，順序可於「卡片規則」自訂</p>
+          </div>
+          <button type="button" id="btn-quick-add-card" class="btn-soft-pill">
+            <span>＋ 新增卡片</span>
+          </button>
+        </div>
+
+        <div id="dashboard-cards-grid" class="cards-grid"></div>
+      </section>
+
+      <section id="view-history" class="app-view" aria-labelledby="history-heading">
+        <div class="section-header">
+          <div>
+            <h2 id="history-heading" class="section-title">歷史消費明細</h2>
+            <p class="section-desc">依卡片、期間或關鍵字篩選，支援修改與刪除</p>
+          </div>
+        </div>
+
+        <div class="filter-bar card-surface">
+          <div class="filter-row">
+            <div class="filter-field">
+              <label for="filter-card" class="field-label">信用卡</label>
+              <select id="filter-card" class="input-control"></select>
+            </div>
+            <div class="filter-field">
+              <label for="filter-period" class="field-label">期間範圍</label>
+              <select id="filter-period" class="input-control">
+                <option value="month">當月（所選月）</option>
+                <option value="all">全部期間</option>
+              </select>
+            </div>
+          </div>
+          <div class="filter-search">
+            <label for="filter-search-input" class="sr-only">搜尋備註或規則</label>
+            <input type="search" id="filter-search-input" class="input-control" placeholder="搜尋備註、商家或回饋規則名稱..." />
+          </div>
+          <div id="history-summary-strip" class="history-summary-strip"></div>
+        </div>
+
+        <div id="history-list" class="tx-list"></div>
+      </section>
+
+      <section id="view-cards" class="app-view" aria-labelledby="cards-heading">
+        <div class="section-header">
+          <div>
+            <h2 id="cards-heading" class="section-title">信用卡與回饋規則設定</h2>
+            <p class="section-desc">點擊 ↑ ↓ 可自訂卡片顯示順序（將同步至首頁與記帳選單）</p>
+          </div>
+          <button type="button" id="btn-manage-add-card" class="btn-primary">
+            <span>＋ 新增信用卡</span>
+          </button>
+        </div>
+
+        <div id="cards-manager-list" class="cards-manager-list"></div>
+      </section>
+
+      <section id="view-settings" class="app-view" aria-labelledby="settings-heading">
+        <div class="section-header">
+          <div>
+            <h2 id="settings-heading" class="section-title">備份還原與裝置設定</h2>
+            <p class="section-desc">所有資料僅存於您個人手機／瀏覽器本機（彼此無法看到資料），超過半年的消費數據會自動清空</p>
+          </div>
+        </div>
+
+        <div class="settings-grid">
+          <article class="card-surface settings-card">
+            <div class="settings-card-head">
+              <span class="settings-badge badge-peach">JSON 備份</span>
+              <h3 class="settings-card-title">匯出資料備份</h3>
+            </div>
+            <p class="settings-card-desc">將所有信用卡設定、多層次回饋規則與半年內消費紀錄下載成 JSON 檔案，方便跨裝置轉移或保存更久歷史。</p>
+            <div class="settings-actions">
+              <button type="button" id="btn-export-json" class="btn-primary">下載 JSON 備份檔</button>
+              <button type="button" id="btn-copy-json" class="btn-soft-outline">複製 JSON 到剪貼簿</button>
+            </div>
+          </article>
+
+          <article class="card-surface settings-card">
+            <div class="settings-card-head">
+              <span class="settings-badge badge-taro">JSON 還原</span>
+              <h3 class="settings-card-title">匯入備份或卡片規則</h3>
+            </div>
+            <p class="settings-card-desc">支援「僅還原消費紀錄（保留新版卡片規則）」、「僅更新卡片規則（保留現有消費）」或「完整覆蓋全部資料」。</p>
+            <div class="settings-actions">
+              <label for="input-import-json" class="btn-soft-pill file-upload-label">
+                選擇 JSON 檔案匯入
+              </label>
+              <button type="button" id="btn-open-paste-json" class="btn-soft-outline">貼上 JSON 文字匯入</button>
+              <input type="file" id="input-import-json" accept=".json,application/json" class="sr-only" />
+            </div>
+          </article>
+
+          <article class="card-surface settings-card">
+            <div class="settings-card-head">
+              <span class="settings-badge badge-mint">隱私與時效</span>
+              <h3 class="settings-card-title">iPhone 主畫面 &amp; 半年自動清理</h3>
+            </div>
+            <p class="settings-card-desc">在 iPhone Safari 點擊「分享 → 加入主畫面」即可當作獨立 App 使用；系統會自動清空超過 6 個月的消費數據（卡片與規則設定會永久保留）。</p>
+            <div id="storage-stats-pill" class="storage-stats-pill"></div>
+          </article>
+
+          <article class="card-surface settings-card">
+            <div class="settings-card-head">
+              <span class="settings-badge badge-rose">資料重置</span>
+              <h3 class="settings-card-title">示範資料與清空</h3>
+            </div>
+            <p class="settings-card-desc">若想重新體驗或從空白帳本開始，可隨時重置為預設示範卡片或清空全部紀錄。</p>
+            <div class="settings-actions">
+              <button type="button" id="btn-reset-sample" class="btn-soft-outline">載入預設示範資料</button>
+              <button type="button" id="btn-clear-all" class="btn-danger-soft">清空全部資料</button>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <nav class="mobile-bottom-nav" aria-label="手機底部導覽">
+      <button type="button" class="bottom-nav-item is-active" data-nav="dashboard">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+        <span>總覽</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-nav="history">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
+        <span>明細</span>
+      </button>
+      <button type="button" id="btn-mobile-add-tx" class="bottom-nav-fab" aria-label="刷卡記一筆">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <span>記一筆</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-nav="cards">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+        <span>卡片</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-nav="settings">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m8 11 4 4 4-4"/><path d="M8 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-4"/></svg>
+        <span>備份</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Modal 1: Add / Edit Expense -->
+  <div id="expense-modal" class="modal-backdrop" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="expense-modal-title">
+      <div class="modal-handle"></div>
+      <div class="modal-header">
+        <h2 id="expense-modal-title" class="modal-title">新增刷卡消費</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="expense-modal" aria-label="關閉">✕</button>
+      </div>
+      <form id="expense-form" class="modal-body">
+        <input type="hidden" id="tx-edit-id" />
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="tx-date" class="field-label">1. 消費日期</label>
+            <input type="date" id="tx-date" class="input-control" required />
+          </div>
+          <div class="form-group">
+            <label for="tx-amount" class="field-label">2. 消費金額（元）</label>
+            <input type="number" id="tx-amount" class="input-control input-amount" inputmode="numeric" min="1" step="1" placeholder="例如 1200" required />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="tx-note" class="field-label">3. 消費項目 / 商家備註（選填）</label>
+          <input type="text" id="tx-note" class="input-control" maxlength="60" placeholder="例如：momo 網購、全聯 LINE Pay、星巴克..." />
+        </div>
+
+        <div class="form-group">
+          <div class="label-with-hint" style="margin-bottom:6px;">
+            <span class="field-label" style="margin:0;">4. 選擇要刷哪一張信用卡</span>
+            <span class="field-hint">可於「卡片規則」調整排序</span>
+          </div>
+          <div id="tx-card-selector" class="card-pill-selector"></div>
+        </div>
+
+        <div class="form-group">
+          <div class="label-with-hint">
+            <span class="field-label">5. 適用回饋規則（可複選）</span>
+            <span id="tx-cycle-hint" class="field-hint"></span>
+          </div>
+          <div id="tx-rules-chips" class="rule-chips-container"></div>
+        </div>
+
+        <div id="tx-live-preview" class="live-preview-box"></div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-soft-outline" data-close-modal="expense-modal">取消</button>
+          <button type="submit" id="btn-save-tx" class="btn-primary">儲存並計算回饋</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 2: Add / Edit Credit Card & Multi-Tier Rules -->
+  <div id="card-modal" class="modal-backdrop" hidden>
+    <div class="modal-sheet modal-sheet-lg" role="dialog" aria-modal="true" aria-labelledby="card-modal-title">
+      <div class="modal-handle"></div>
+      <div class="modal-header">
+        <h2 id="card-modal-title" class="modal-title">新增信用卡</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="card-modal" aria-label="關閉">✕</button>
+      </div>
+      <form id="card-form" class="modal-body">
+        <input type="hidden" id="card-edit-id" />
+
+        <div class="form-group">
+          <label for="card-name-input" class="field-label">卡片名稱</label>
+          <input type="text" id="card-name-input" class="input-control" maxlength="32" placeholder="例如：台新 @GoGo 卡、國泰 CUBE" required />
+        </div>
+
+        <div class="form-group">
+          <span class="field-label">馬卡龍卡片配色</span>
+          <div id="card-theme-picker" class="theme-picker"></div>
+        </div>
+
+        <div class="form-group">
+          <span class="field-label">額度計算週期</span>
+          <div class="cycle-type-grid">
+            <label class="cycle-option">
+              <input type="radio" name="card-cycle-type" value="calendar_month" checked />
+              <span class="cycle-option-box">
+                <strong>依日曆月</strong>
+                <small>每月 1 號 ～ 月底</small>
+              </span>
+            </label>
+            <label class="cycle-option">
+              <input type="radio" name="card-cycle-type" value="custom_statement_day" />
+              <span class="cycle-option-box">
+                <strong>自訂每月結帳日</strong>
+                <small>依帳單結帳日滾動計算</small>
+              </span>
+            </label>
+          </div>
+
+          <div id="statement-day-row" class="statement-day-row" hidden>
+            <label for="card-statement-day" class="field-label">每月結帳日（1 ～ 31 號）</label>
+            <div class="statement-day-flex">
+              <input type="number" id="card-statement-day" class="input-control statement-day-input" min="1" max="31" value="15" />
+              <span id="statement-cycle-preview" class="field-hint"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <div class="tiers-header">
+            <div>
+              <span class="field-label">多層次回饋規則（Tiers）</span>
+              <p class="field-subhint">設定每條規則的比例、上限、捨入方式與預計入帳時間</p>
+            </div>
+            <button type="button" id="btn-add-tier-rule" class="btn-soft-pill">＋ 新增規則</button>
+          </div>
+          <div id="card-tiers-editor" class="tiers-editor-list"></div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-soft-outline" data-close-modal="card-modal">取消</button>
+          <button type="submit" id="btn-save-card" class="btn-primary">儲存卡片設定</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 3: Single Card Detail & Cycle History -->
+  <div id="card-detail-modal" class="modal-backdrop" hidden>
+    <div class="modal-sheet modal-sheet-lg" role="dialog" aria-modal="true" aria-labelledby="detail-card-title">
+      <div class="modal-handle"></div>
+      <div class="modal-header">
+        <h2 id="detail-card-title" class="modal-title">卡片當期明細</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="card-detail-modal" aria-label="關閉">✕</button>
+      </div>
+      <div id="card-detail-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal 4: Post-Save Reward Result Summary -->
+  <div id="result-modal" class="modal-backdrop" hidden>
+    <div class="modal-sheet modal-sheet-sm" role="dialog" aria-modal="true" aria-labelledby="result-modal-title">
+      <div class="modal-handle"></div>
+      <div class="modal-header">
+        <h2 id="result-modal-title" class="modal-title">記帳成功 · 回饋拆算</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="result-modal" aria-label="關閉">✕</button>
+      </div>
+      <div id="result-modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal 5: Confirmation Dialog -->
+  <div id="confirm-modal" class="modal-backdrop" hidden>
+    <div class="modal-sheet modal-sheet-sm" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+      <div class="modal-handle"></div>
+      <div class="modal-header">
+        <h2 id="confirm-modal-title" class="modal-title">請確認操作</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="confirm-modal" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-modal-message" class="confirm-message"></p>
+        <div class="modal-footer">
+          <button type="button" id="btn-confirm-cancel" class="btn-soft-outline" data-close-modal="confirm-modal">取消</button>
+          <button type="button" id="btn-confirm-ok" class="btn-primary">確認執行</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 6: Paste JSON Import -->
+  <div id="paste-json-modal" class="modal-backdrop" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="paste-json-title">
+      <div class="modal-handle"></div>
+      <div class="modal-header">
+        <h2 id="paste-json-title" class="modal-title">貼上 JSON 文字匯入</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="paste-json-modal" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="paste-json-textarea" class="field-label">請貼上備份 JSON 或卡片規則陣列 JSON</label>
+          <textarea id="paste-json-textarea" class="input-control" rows="7" placeholder='例如：[{ "name": "玉山 U Bear 卡", ... }]'></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-soft-outline" data-close-modal="paste-json-modal">取消</button>
+          <button type="button" id="btn-parse-paste-json" class="btn-primary">解析並預覽匯入</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 7: Import Mode Selection -->
+  <div id="import-mode-modal" class="modal-backdrop" hidden>
+    <div class="modal-sheet modal-sheet-sm" role="dialog" aria-modal="true" aria-labelledby="import-mode-title">
+      <div class="modal-handle"></div>
+      <div class="modal-header">
+        <h2 id="import-mode-title" class="modal-title">選擇匯入方式</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="import-mode-modal" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="import-mode-summary" class="confirm-message" style="margin-bottom:14px;"></p>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <button type="button" id="btn-import-restore-txs" class="btn-primary">僅還原消費紀錄（保留目前最新卡片規則）</button>
+          <button type="button" id="btn-import-merge-cards" class="btn-soft-pill">僅匯入／更新卡片規則（保留現有消費）</button>
+          <button type="button" id="btn-import-overwrite-all" class="btn-soft-outline">完整覆蓋全部資料（卡片與消費）</button>
+          <button type="button" class="btn-soft-outline" data-close-modal="import-mode-modal">取消</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./app.js?v=5"></script>
+</body>
+</html>
