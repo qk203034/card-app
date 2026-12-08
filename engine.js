@@ -1,7 +1,7 @@
 /**
  * 個人信用卡回饋與額度追蹤 - 核心計算引擎
  * 支援：日曆月 / 自訂結帳日週期、多層次回饋規則、無條件捨去/四捨五入、
- * 動態上限扣減（不影響其他無上限規則）、預計入帳時間軸分組與各卡明細統計。
+ * 動態上限扣減、絕對入帳年月 (YYYY-MM) 隨今天日期自動倒數更新、以及已入帳/未入帳統計。
  */
 
 export const MACARON_THEMES = [
@@ -208,57 +208,58 @@ export function roundReward(rawAmount, roundingMode = 'floor') {
   return Math.floor(normalized);
 }
 
-export function resolvePayoutInfo(rule, refMonthYM) {
+/**
+ * 計算絕對目標入帳年月 (YYYY-MM) 以及相對於參考月份 (refMonthYM) 的動態倒數標籤
+ */
+export function resolvePayoutInfo(rule, refMonthYM, cycleKey = null) {
   const payoutType = rule.payoutType || 'current_statement';
   const overrideLabel = (rule.customPayoutLabel || '').trim();
+  const baseCycleYM = cycleKey || refMonthYM;
 
-  if (payoutType === 'current_statement') {
-    return {
-      payoutType,
-      bucket: 'current',
-      label: overrideLabel || '當期帳單折抵',
-    };
-  }
+  let payoutYM = baseCycleYM;
   if (payoutType === 'next_statement') {
-    return {
-      payoutType,
-      bucket: 'next',
-      label: overrideLabel || '次期帳單折抵',
-    };
-  }
-  if (payoutType === 'next_next_statement') {
-    return {
-      payoutType,
-      bucket: 'future',
-      label: overrideLabel || '次次期帳單折抵',
-    };
+    payoutYM = shiftCycleKey(baseCycleYM, 1);
+  } else if (payoutType === 'next_next_statement') {
+    payoutYM = shiftCycleKey(baseCycleYM, 2);
+  } else if (payoutType === 'custom_date' && (rule.customPayoutDate || '').trim()) {
+    payoutYM = (rule.customPayoutDate || '').trim().slice(0, 7);
   }
 
-  const customRaw = (rule.customPayoutDate || '').trim();
-  if (!customRaw) {
-    return {
-      payoutType: 'custom_date',
-      bucket: 'future',
-      label: '自訂入帳時間',
-    };
-  }
-
-  const parts = customRaw.split('-').map(Number);
-  const customY = parts[0];
-  const customM = parts[1];
+  const [pY, pM] = payoutYM.split('-').map(Number);
   const [refY, refM] = refMonthYM.split('-').map(Number);
-  const monthDiff = (customY - refY) * 12 + (customM - refM);
+  const monthDiff = (pY - refY) * 12 + (pM - refM);
 
   let bucket = 'future';
   if (monthDiff <= 0) bucket = 'current';
   else if (monthDiff === 1) bucket = 'next';
   else bucket = 'future';
 
+  let dynamicCountdown = `${payoutYM} 入帳`;
+  if (monthDiff < 0) dynamicCountdown = `已到期 (${payoutYM})`;
+  else if (monthDiff === 0) dynamicCountdown = `本月入帳 (${payoutYM})`;
+  else if (monthDiff === 1) dynamicCountdown = `次月入帳 (${payoutYM})`;
+  else if (monthDiff === 2) dynamicCountdown = `次次月入帳 (${payoutYM})`;
+
+  if (payoutType === 'custom_date' && (rule.customPayoutDate || '').trim()) {
+    const customRaw = (rule.customPayoutDate || '').trim();
+    return {
+      payoutType: 'custom_date',
+      payoutYM,
+      monthDiff,
+      bucket,
+      label: `自訂 ${formatDisplayDate(customRaw)}`,
+      dynamicCountdown,
+      customDate: customRaw,
+    };
+  }
+
   return {
-    payoutType: 'custom_date',
+    payoutType,
+    payoutYM,
+    monthDiff,
     bucket,
-    label: `自訂 ${formatDisplayDate(customRaw)}`,
-    customDate: customRaw,
+    label: overrideLabel || PAYOUT_LABELS[payoutType] || '當期帳單折抵',
+    dynamicCountdown,
   };
 }
 
@@ -278,7 +279,7 @@ function sortTransactionsChronologically(txs) {
 export function computeCycleBreakdown(card, allTransactions, cycleKey, refMonthYM = null) {
   const cycleRange = getCycleRangeByKey(card, cycleKey);
   const rules = Array.isArray(card.rules) ? card.rules : [];
-  const effectiveRefMonth = refMonthYM || cycleKey;
+  const effectiveRefMonth = refMonthYM || getCurrentMonthYM();
 
   const cycleTxs = sortTransactionsChronologically(
     allTransactions.filter(
@@ -303,6 +304,7 @@ export function computeCycleBreakdown(card, allTransactions, cycleKey, refMonthY
     const amount = Number(tx.amount) || 0;
     totalSpend += amount;
     const checkedRuleIds = Array.isArray(tx.ruleIds) ? tx.ruleIds : [];
+    const creditedMap = tx.creditedRules && typeof tx.creditedRules === 'object' ? tx.creditedRules : {};
     const ruleBreakdowns = [];
     let txRewardTotal = 0;
 
@@ -312,7 +314,7 @@ export function computeCycleBreakdown(card, allTransactions, cycleKey, refMonthY
       const rate = Number(rule.rate) || 0;
       const rawReward = Number(((amount * rate) / 100).toFixed(8));
       const uncappedReward = roundReward(rawReward, rule.roundingMode);
-      const payout = resolvePayoutInfo(rule, effectiveRefMonth);
+      const payout = resolvePayoutInfo(rule, effectiveRefMonth, cycleKey);
 
       let awarded = uncappedReward;
       let hitCapThisTx = false;
@@ -351,8 +353,11 @@ export function computeCycleBreakdown(card, allTransactions, cycleKey, refMonthY
         remainingCapBefore,
         remainingCapAfter,
         payoutType: payout.payoutType,
+        payoutYM: payout.payoutYM,
         payoutBucket: payout.bucket,
         payoutLabel: payout.label,
+        dynamicCountdown: payout.dynamicCountdown,
+        isCredited: Boolean(creditedMap[rule.id]),
       });
     }
 
@@ -361,6 +366,7 @@ export function computeCycleBreakdown(card, allTransactions, cycleKey, refMonthY
       txId: tx.id,
       amount,
       date: tx.date,
+      cycleKey,
       totalReward: txRewardTotal,
       ruleBreakdowns,
     };
@@ -379,7 +385,7 @@ export function computeCycleBreakdown(card, allTransactions, cycleKey, refMonthY
         isUnlimited: true,
         roundingMode: rule.roundingMode || 'floor',
         payoutType: rule.payoutType || 'current_statement',
-        payoutLabel: resolvePayoutInfo(rule, effectiveRefMonth).label,
+        payoutLabel: resolvePayoutInfo(rule, effectiveRefMonth, cycleKey).label,
         usedReward,
         eligibleSpend: eligibleSpendByRule[rule.id] || 0,
         capAmount: null,
@@ -411,7 +417,7 @@ export function computeCycleBreakdown(card, allTransactions, cycleKey, refMonthY
       isUnlimited: false,
       roundingMode: rule.roundingMode || 'floor',
       payoutType: rule.payoutType || 'current_statement',
-      payoutLabel: resolvePayoutInfo(rule, effectiveRefMonth).label,
+      payoutLabel: resolvePayoutInfo(rule, effectiveRefMonth, cycleKey).label,
       usedReward,
       eligibleSpend: eligibleSpendByRule[rule.id] || 0,
       capAmount,
@@ -476,6 +482,7 @@ export function previewExpenseAllocation(card, allTransactions, draftTx, editing
     date: dateStr,
     amount,
     ruleIds,
+    creditedRules: existingTx?.creditedRules || {},
     note: draftTx.note || '',
     createdAt: existingTx?.createdAt || new Date().toISOString(),
   };
@@ -485,8 +492,7 @@ export function previewExpenseAllocation(card, allTransactions, draftTx, editing
     .concat(virtualTx);
 
   const { cycleKey, label: cycleLabel } = getCycleRangeForDate(card, dateStr);
-  const refMonthYM = dateStr.slice(0, 7);
-  const breakdown = computeCycleBreakdown(card, mergedTransactions, cycleKey, refMonthYM);
+  const breakdown = computeCycleBreakdown(card, mergedTransactions, cycleKey, getCurrentMonthYM());
   const result = breakdown.txResults[draftId];
 
   return {
@@ -500,10 +506,7 @@ export function previewExpenseAllocation(card, allTransactions, draftTx, editing
 }
 
 /**
- * 計算首頁頂部總覽區：
- * - 指定月份（YYYY-MM）總消費金額
- * - 指定月份累計預計獲得總回饋 + 各信用卡明細（cardBreakdown）
- * - 預計入帳時間軸 / 分組統計（當期、次期、未來，及細項）
+ * 計算首頁頂部總覽區（動態相對於當下檢視月份，並區分已入帳 vs 未入帳）
  */
 export function computeDashboardSummary(cards, transactions, monthYM = getCurrentMonthYM()) {
   const allTxResults = computeAllTransactionResults(cards, transactions, monthYM);
@@ -511,11 +514,13 @@ export function computeDashboardSummary(cards, transactions, monthYM = getCurren
 
   let monthTotalSpend = 0;
   let monthTotalReward = 0;
+  let monthCreditedReward = 0;
+  let monthUncreditedReward = 0;
 
   const buckets = {
-    current: { key: 'current', title: '當期帳單', total: 0, items: new Map() },
-    next: { key: 'next', title: '次期帳單', total: 0, items: new Map() },
-    future: { key: 'future', title: '未來入帳', total: 0, items: new Map() },
+    current: { key: 'current', title: '當期 / 本月入帳', total: 0, items: new Map() },
+    next: { key: 'next', title: '次期 / 次月入帳', total: 0, items: new Map() },
+    future: { key: 'future', title: '次次期 / 未來入帳', total: 0, items: new Map() },
   };
 
   const cardStatsMap = new Map();
@@ -548,6 +553,9 @@ export function computeDashboardSummary(cards, transactions, monthYM = getCurren
     for (const rb of res.ruleBreakdowns) {
       if (rb.awarded <= 0) continue;
 
+      if (rb.isCredited) monthCreditedReward += rb.awarded;
+      else monthUncreditedReward += rb.awarded;
+
       if (cardStat) {
         const prevRuleAmt = cardStat.rulesMap.get(rb.ruleName) || 0;
         cardStat.rulesMap.set(rb.ruleName, prevRuleAmt + rb.awarded);
@@ -556,7 +564,7 @@ export function computeDashboardSummary(cards, transactions, monthYM = getCurren
       const bucket = buckets[rb.payoutBucket] || buckets.future;
       bucket.total += rb.awarded;
 
-      const detailKey = `${card ? card.name + ' · ' : ''}${rb.payoutLabel}`;
+      const detailKey = `${card ? card.name + ' · ' : ''}${rb.dynamicCountdown}`;
       const existing = bucket.items.get(detailKey) || {
         label: detailKey,
         amount: 0,
@@ -602,6 +610,8 @@ export function computeDashboardSummary(cards, transactions, monthYM = getCurren
     monthYM,
     monthTotalSpend,
     monthTotalReward,
+    monthCreditedReward,
+    monthUncreditedReward,
     effectiveRate,
     txCount: monthTxs.length,
     timeline,

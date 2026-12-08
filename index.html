@@ -4,29 +4,29 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
   <title>卡利追蹤 · 個人信用卡回饋與額度管理</title>
-  <meta name="description" content="個人信用卡多層次回饋計算、動態上限扣減、額度進度條與預計入帳時間軸追蹤工具（支援 iPhone PWA 與 JSON 備份）。" />
+  <meta name="description" content="個人信用卡多層次回饋計算、動態上限扣減、額度進度條與預計入帳時間軸追蹤工具（支援 iPhone PWA 與 Excel / JSON 備份）。" />
   <meta name="theme-color" content="#FDFBF7" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="卡利追蹤" />
 
-  <link rel="manifest" href="./manifest.webmanifest?v=5" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png?v=5" />
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=5" />
-  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png?v=5" />
+  <link rel="manifest" href="./manifest.webmanifest?v=7" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png?v=7" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=7" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png?v=7" />
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
 
-  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./styles.css?v=7" />
 </head>
 <body>
   <div class="app-shell">
     <header class="app-header">
       <div class="header-inner">
         <div class="brand">
-          <img src="./icons/icon-192.png?v=5" alt="卡利追蹤圖示" class="brand-icon" width="36" height="36" />
+          <img src="./icons/icon-192.png?v=7" alt="卡利追蹤圖示" class="brand-icon" width="36" height="36" />
           <div class="brand-text">
             <h1 class="brand-title">卡利追蹤</h1>
             <p class="brand-subtitle">信用卡回饋與額度管理</p>
@@ -78,7 +78,7 @@
         <div class="section-header">
           <div>
             <h2 id="history-heading" class="section-title">歷史消費明細</h2>
-            <p class="section-desc">依卡片、期間或關鍵字篩選，支援修改與刪除</p>
+            <p class="section-desc">點擊消費下方的回饋膠囊即可打勾確認「已入帳」</p>
           </div>
         </div>
 
@@ -96,9 +96,19 @@
               </select>
             </div>
           </div>
-          <div class="filter-search">
-            <label for="filter-search-input" class="sr-only">搜尋備註或規則</label>
-            <input type="search" id="filter-search-input" class="input-control" placeholder="搜尋備註、商家或回饋規則名稱..." />
+          <div class="filter-row">
+            <div class="filter-field">
+              <label for="filter-credited" class="field-label">入帳狀態</label>
+              <select id="filter-credited" class="input-control">
+                <option value="all">全部狀態</option>
+                <option value="uncredited">僅看未入帳</option>
+                <option value="credited">僅看已入帳</option>
+              </select>
+            </div>
+            <div class="filter-field">
+              <label for="filter-search-input" class="field-label">關鍵字搜尋</label>
+              <input type="search" id="filter-search-input" class="input-control" placeholder="備註或規則名稱..." />
+            </div>
           </div>
           <div id="history-summary-strip" class="history-summary-strip"></div>
         </div>
@@ -123,35 +133,40 @@
       <section id="view-settings" class="app-view" aria-labelledby="settings-heading">
         <div class="section-header">
           <div>
-            <h2 id="settings-heading" class="section-title">備份還原與裝置設定</h2>
-            <p class="section-desc">所有資料僅存於您個人手機／瀏覽器本機（彼此無法看到資料），超過半年的消費數據會自動清空</p>
+            <h2 id="settings-heading" class="section-title">備份還原與 Excel 留存</h2>
+            <p class="section-desc">所有資料僅存於您個人手機／瀏覽器本機，支援匯出馬卡龍粉彩 Excel 表單永久留存</p>
           </div>
         </div>
 
         <div class="settings-grid">
           <article class="card-surface settings-card">
             <div class="settings-card-head">
-              <span class="settings-badge badge-peach">JSON 備份</span>
-              <h3 class="settings-card-title">匯出資料備份</h3>
+              <span class="settings-badge badge-rose">Excel 雙向同步</span>
+              <h3 class="settings-card-title">匯出 / 匯入 Excel 留存表</h3>
             </div>
-            <p class="settings-card-desc">將所有信用卡設定、多層次回饋規則與半年內消費紀錄下載成 JSON 檔案，方便跨裝置轉移或保存更久歷史。</p>
+            <p class="settings-card-desc">匯出為馬卡龍粉彩 Excel 報表（含歸屬帳單週期、入帳年月、已入帳狀態與規則總表）；電腦編輯後也可匯回手機同步。</p>
             <div class="settings-actions">
-              <button type="button" id="btn-export-json" class="btn-primary">下載 JSON 備份檔</button>
-              <button type="button" id="btn-copy-json" class="btn-soft-outline">複製 JSON 到剪貼簿</button>
+              <button type="button" id="btn-export-excel" class="btn-primary">下載 Excel 留存表</button>
+              <label for="input-import-excel" class="btn-soft-pill file-upload-label">
+                匯入 Excel 檔案
+              </label>
+              <input type="file" id="input-import-excel" accept=".xls,.xlsx,.csv" class="sr-only" />
             </div>
           </article>
 
           <article class="card-surface settings-card">
             <div class="settings-card-head">
-              <span class="settings-badge badge-taro">JSON 還原</span>
-              <h3 class="settings-card-title">匯入備份或卡片規則</h3>
+              <span class="settings-badge badge-peach">JSON 備份</span>
+              <h3 class="settings-card-title">完整 JSON 備份與還原</h3>
             </div>
-            <p class="settings-card-desc">支援「僅還原消費紀錄（保留新版卡片規則）」、「僅更新卡片規則（保留現有消費）」或「完整覆蓋全部資料」。</p>
+            <p class="settings-card-desc">用於完整備份所有卡片規則與消費紀錄，支援「僅還原消費紀錄」或「僅更新卡片規則」。</p>
             <div class="settings-actions">
-              <label for="input-import-json" class="btn-soft-pill file-upload-label">
-                選擇 JSON 檔案匯入
+              <button type="button" id="btn-export-json" class="btn-soft-pill">下載 JSON 備份</button>
+              <button type="button" id="btn-copy-json" class="btn-soft-outline">複製 JSON</button>
+              <label for="input-import-json" class="btn-soft-outline file-upload-label">
+                匯入 JSON
               </label>
-              <button type="button" id="btn-open-paste-json" class="btn-soft-outline">貼上 JSON 文字匯入</button>
+              <button type="button" id="btn-open-paste-json" class="btn-soft-outline">貼上 JSON</button>
               <input type="file" id="input-import-json" accept=".json,application/json" class="sr-only" />
             </div>
           </article>
@@ -161,13 +176,13 @@
               <span class="settings-badge badge-mint">隱私與時效</span>
               <h3 class="settings-card-title">iPhone 主畫面 &amp; 半年自動清理</h3>
             </div>
-            <p class="settings-card-desc">在 iPhone Safari 點擊「分享 → 加入主畫面」即可當作獨立 App 使用；系統會自動清空超過 6 個月的消費數據（卡片與規則設定會永久保留）。</p>
+            <p class="settings-card-desc">在 iPhone Safari 點擊「分享 → 加入主畫面」即可當作獨立 App 使用；系統會自動清空超過 6 個月的消費數據（建議定期下載 Excel 留存）。</p>
             <div id="storage-stats-pill" class="storage-stats-pill"></div>
           </article>
 
           <article class="card-surface settings-card">
             <div class="settings-card-head">
-              <span class="settings-badge badge-rose">資料重置</span>
+              <span class="settings-badge badge-taro">資料重置</span>
               <h3 class="settings-card-title">示範資料與清空</h3>
             </div>
             <p class="settings-card-desc">若想重新體驗或從空白帳本開始，可隨時重置為預設示範卡片或清空全部紀錄。</p>
@@ -228,7 +243,7 @@
 
         <div class="form-group">
           <label for="tx-note" class="field-label">3. 消費項目 / 商家備註（選填）</label>
-          <input type="text" id="tx-note" class="input-control" maxlength="60" placeholder="例如：momo 網購、全聯 LINE Pay、星巴克..." />
+          <input type="text" id="tx-note" class="input-control" maxlength="60" placeholder="例如：momo 網購、全聯 LINE Pay..." />
         </div>
 
         <div class="form-group">
@@ -410,6 +425,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script type="module" src="./app.js?v=5"></script>
+  <script type="module" src="./app.js?v=7"></script>
 </body>
 </html>

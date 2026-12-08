@@ -1,4 +1,4 @@
-const CACHE_NAME = 'macaron-card-tracker-v6';
+const CACHE_NAME = 'macaron-card-tracker-v7';
 const ASSETS = [
   './',
   './index.html',
@@ -7,9 +7,9 @@ const ASSETS = [
   './storage.js',
   './app.js',
   './manifest.webmanifest',
-  './icons/icon-192.png?v=3',
-  './icons/icon-512.png?v=3',
-  './icons/apple-touch-icon.png?v=3',
+  './icons/icon-192.png?v=6',
+  './icons/icon-512.png?v=6',
+  './icons/apple-touch-icon.png?v=6',
 ];
 
 self.addEventListener('install', (event) => {

@@ -23,6 +23,8 @@ import {
   mergeCardRulesData,
   restoreTransactionsOnlyData,
   buildExportJson,
+  buildMacaronExcelXml,
+  importTransactionsFromExcelText,
   generateId,
   getSixMonthsCutoffYMD,
   pruneExpiredTransactions,
@@ -85,7 +87,7 @@ function showToast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     el.hidden = true;
-  }, 2800);
+  }, 3000);
 }
 
 function openModal(id) {
@@ -117,6 +119,18 @@ function getCardDisplayCycleKey(card) {
     return getCycleRangeForDate(card, getTodayYMD()).cycleKey;
   }
   return state.selectedMonthYM;
+}
+
+function toggleRuleCreditedStatus(txId, ruleId) {
+  const tx = state.data.transactions.find((t) => t.id === txId);
+  if (!tx) return;
+  if (!tx.creditedRules || typeof tx.creditedRules !== 'object') {
+    tx.creditedRules = {};
+  }
+  const nextVal = !tx.creditedRules[ruleId];
+  tx.creditedRules[ruleId] = nextVal;
+  persistAndRender();
+  showToast(nextVal ? '☑ 已打勾確認「已入帳」' : '☐ 已改回「未入帳」');
 }
 
 /* ==================== RENDERING ==================== */
@@ -198,8 +212,8 @@ function renderDashboard() {
 
       <div class="timeline-card">
         <div class="timeline-head">
-          <span class="timeline-title">預計入帳時間軸 / 分組統計</span>
-          <span class="timeline-sub">合計 ${formatMoney(totalPayout)}</span>
+          <span class="timeline-title">預計入帳時間軸 / 入帳進度</span>
+          <span class="timeline-sub">已入帳 ${formatMoney(summary.monthCreditedReward)} · 待入帳 ${formatMoney(summary.monthUncreditedReward)}</span>
         </div>
         <div class="timeline-bar" aria-hidden="true">
           <div class="timeline-seg-current" style="width:${segWidths[0]}%"></div>
@@ -351,6 +365,7 @@ function renderTransactionCard(tx, card, txResult) {
   const cardName = card ? card.name : '已刪除卡片';
   const totalReward = txResult ? txResult.totalReward : 0;
   const breakdowns = txResult ? txResult.ruleBreakdowns : [];
+  const cycleTag = txResult?.cycleKey ? `計入 ${txResult.cycleKey}期` : '';
 
   return `
     <article class="tx-item">
@@ -359,6 +374,7 @@ function renderTransactionCard(tx, card, txResult) {
           <div class="tx-date-card">
             <span class="tx-date">${escapeHtml(formatDisplayDate(tx.date))}</span>
             <span class="tx-card-badge" style="background:${theme.bg}; color:${theme.ink};">${escapeHtml(cardName)}</span>
+            ${cycleTag ? `<span class="payout-mini-tag">${escapeHtml(cycleTag)}</span>` : ''}
           </div>
           <div class="tx-note">${escapeHtml(tx.note || '一般刷卡消費')}</div>
         </div>
@@ -374,9 +390,18 @@ function renderTransactionCard(tx, card, txResult) {
               ${breakdowns
                 .map(
                   (b) => `
-                  <span class="tx-rule-pill ${b.hitCapThisTx || b.alreadyCappedBefore ? 'is-capped' : ''}">
-                    ${escapeHtml(b.ruleName)} ${b.rate}%：+${formatNum(b.awarded)}元（${escapeHtml(b.payoutLabel)}${b.hitCapThisTx ? '·達上限' : b.alreadyCappedBefore ? '·已滿額' : ''}）
-                  </span>
+                  <button
+                    type="button"
+                    class="tx-rule-pill tx-credit-toggle ${b.isCredited ? 'is-credited' : ''} ${b.hitCapThisTx || b.alreadyCappedBefore ? 'is-capped' : ''}"
+                    data-toggle-credit-tx="${escapeHtml(tx.id)}"
+                    data-toggle-credit-rule="${escapeHtml(b.ruleId)}"
+                    title="點擊切換已入帳 / 未入帳狀態"
+                  >
+                    <span class="credit-check-icon">${b.isCredited ? '☑' : '☐'}</span>
+                    <span>
+                      ${escapeHtml(b.ruleName)} ${b.rate}%：+${formatNum(b.awarded)}元（${b.isCredited ? '已入帳' : escapeHtml(b.dynamicCountdown)}${b.hitCapThisTx ? '·達上限' : b.alreadyCappedBefore ? '·已滿額' : ''}）
+                    </span>
+                  </button>
                 `
                 )
                 .join('')}
@@ -385,6 +410,7 @@ function renderTransactionCard(tx, card, txResult) {
       }
 
       <div class="tx-item-actions">
+        <span style="font-size:0.72rem; color:var(--ink-muted); margin-right:auto; align-self:center;">點擊上方回饋膠囊可打勾確認入帳</span>
         <button type="button" class="btn-soft-pill btn-xs" data-edit-tx="${escapeHtml(tx.id)}">修改</button>
         <button type="button" class="btn-danger-soft btn-xs" data-delete-tx="${escapeHtml(tx.id)}">刪除</button>
       </div>
@@ -405,21 +431,29 @@ function renderHistory() {
 
   const filterCardId = cardSelect.value;
   const filterPeriod = $('#filter-period').value;
+  const filterCredited = $('#filter-credited')?.value || 'all';
   const query = ($('#filter-search-input').value || '').trim().toLowerCase();
 
   const cardMap = new Map(cards.map((c) => [c.id, c]));
-  const allResults = computeAllTransactionResults(cards, transactions, state.selectedMonthYM);
+  const allResults = computeAllTransactionResults(cards, transactions, getCurrentMonthYM());
 
   const filtered = transactions
     .filter((tx) => {
       if (filterCardId !== 'all' && tx.cardId !== filterCardId) return false;
       if (filterPeriod === 'month' && !tx.date.startsWith(state.selectedMonthYM)) return false;
+
+      const res = allResults[tx.id];
+      const bds = res?.ruleBreakdowns || [];
+      if (filterCredited === 'credited') {
+        if (!bds.some((b) => b.awarded > 0 && b.isCredited)) return false;
+      } else if (filterCredited === 'uncredited') {
+        if (!bds.some((b) => b.awarded > 0 && !b.isCredited)) return false;
+      }
+
       if (query) {
         const cardName = (cardMap.get(tx.cardId)?.name || '').toLowerCase();
         const note = (tx.note || '').toLowerCase();
-        const ruleNames = (allResults[tx.id]?.ruleBreakdowns || [])
-          .map((r) => r.ruleName.toLowerCase())
-          .join(' ');
+        const ruleNames = bds.map((r) => r.ruleName.toLowerCase()).join(' ');
         if (!cardName.includes(query) && !note.includes(query) && !ruleNames.includes(query)) {
           return false;
         }
@@ -430,11 +464,19 @@ function renderHistory() {
 
   const totalSpend = filtered.reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
   const totalReward = filtered.reduce((sum, tx) => sum + (allResults[tx.id]?.totalReward || 0), 0);
+  const creditedReward = filtered.reduce(
+    (sum, tx) =>
+      sum +
+      (allResults[tx.id]?.ruleBreakdowns || [])
+        .filter((b) => b.isCredited)
+        .reduce((s, b) => s + b.awarded, 0),
+    0
+  );
 
   $('#history-summary-strip').innerHTML = `
     <span>篩選結果：<strong>${filtered.length} 筆</strong></span>
     <span>總消費：<strong>${formatMoney(totalSpend)}</strong></span>
-    <span>總回饋：<strong>${formatMoney(totalReward)}</strong></span>
+    <span>總回饋：<strong>${formatMoney(totalReward)}</strong>（已入帳 ${formatMoney(creditedReward)}）</span>
   `;
 
   const listEl = $('#history-list');
@@ -442,7 +484,7 @@ function renderHistory() {
     listEl.innerHTML = `
       <div class="empty-state">
         <h3 class="empty-state-title">沒有符合條件的消費紀錄</h3>
-        <p class="empty-state-desc">可嘗試切換期間為「全部期間」或點擊下方記一筆新增消費。</p>
+        <p class="empty-state-desc">可嘗試切換期間為「全部期間」或調整篩選條件。</p>
       </div>
     `;
     return;
@@ -618,10 +660,10 @@ function renderExpenseRuleChips() {
 
   const dateVal = $('#tx-date').value || getTodayYMD();
   const cycleInfo = getCycleRangeForDate(card, dateVal);
-  $('#tx-cycle-hint').textContent = `計入週期：${cycleInfo.shortLabel}`;
+  $('#tx-cycle-hint').textContent = `計入週期：${cycleInfo.cycleKey}期（${cycleInfo.shortLabel}）`;
 
   const otherTxs = state.data.transactions.filter((t) => t.id !== state.txEditingId);
-  const cycleBefore = computeCycleBreakdown(card, otherTxs, cycleInfo.cycleKey, dateVal.slice(0, 7));
+  const cycleBefore = computeCycleBreakdown(card, otherTxs, cycleInfo.cycleKey, getCurrentMonthYM());
   const summaryMap = new Map(cycleBefore.ruleSummaries.map((s) => [s.ruleId, s]));
 
   if (card.rules.length === 0) {
@@ -707,7 +749,7 @@ function updateExpenseLivePreview() {
           (b) => `
           <div class="preview-row">
             <span>
-              <strong>${escapeHtml(b.ruleName)}</strong> (${b.rate}%) · ${escapeHtml(b.payoutLabel)}
+              <strong>${escapeHtml(b.ruleName)}</strong> (${b.rate}%) · ${escapeHtml(b.dynamicCountdown)}
               ${
                 b.hitCapThisTx
                   ? `<span class="preview-cap-warn">觸及上限（原 ${formatNum(b.uncappedReward)} 元，僅計至封頂）</span>`
@@ -764,6 +806,7 @@ function handleExpenseSubmit(e) {
       amount,
       note,
       ruleIds,
+      creditedRules: {},
       createdAt: new Date().toISOString(),
     });
   }
@@ -772,7 +815,7 @@ function handleExpenseSubmit(e) {
   closeModal('expense-modal');
 
   const cycleKey = getCycleRangeForDate(card, date).cycleKey;
-  const breakdown = computeCycleBreakdown(card, state.data.transactions, cycleKey, date.slice(0, 7));
+  const breakdown = computeCycleBreakdown(card, state.data.transactions, cycleKey, getCurrentMonthYM());
   const txRes = breakdown.txResults[savedId];
   showPostSaveResult(card, txRes, isEdit);
 }
@@ -783,13 +826,13 @@ function showPostSaveResult(card, txRes, isEdit) {
   $('#result-modal-body').innerHTML = `
     <div class="result-hero">
       <div style="font-size:0.82rem; color:var(--ink-secondary); margin-bottom:4px;">
-        ${escapeHtml(card.name)} · 消費 ${formatMoney(txRes.amount)}
+        ${escapeHtml(card.name)}（計入 ${escapeHtml(txRes.cycleKey)}期） · 消費 ${formatMoney(txRes.amount)}
       </div>
       <div style="font-size:0.88rem; font-weight:700; margin-bottom:2px;">總計獲得回饋</div>
       <div class="result-total-amount">${formatMoney(txRes.totalReward)}</div>
     </div>
 
-    <div style="font-size:0.82rem; font-weight:700; margin-bottom:8px;">各筆回饋與預計入帳時間</div>
+    <div style="font-size:0.82rem; font-weight:700; margin-bottom:8px;">各筆回饋與預計入帳年月</div>
     <div class="result-breakdown-list">
       ${
         txRes.ruleBreakdowns.length > 0
@@ -800,7 +843,7 @@ function showPostSaveResult(card, txRes, isEdit) {
                   <div>
                     <strong>${escapeHtml(b.ruleName)}（${b.rate}%）</strong>
                     <div style="font-size:0.74rem; color:var(--ink-muted);">
-                      預計入帳：${escapeHtml(b.payoutLabel)}
+                      預計入帳：${escapeHtml(b.dynamicCountdown)}（${escapeHtml(b.payoutLabel)}）
                       ${b.hitCapThisTx ? ' · 已達上限滿額' : b.alreadyCappedBefore ? ' · 本期已無額度' : ''}
                     </div>
                   </div>
@@ -1069,12 +1112,12 @@ function renderCardDetailModal() {
     card,
     state.data.transactions,
     state.detailCycleKey,
-    state.selectedMonthYM
+    getCurrentMonthYM()
   );
   const allResults = computeAllTransactionResults(
     state.data.cards,
     state.data.transactions,
-    state.selectedMonthYM
+    getCurrentMonthYM()
   );
 
   const txList = state.detailShowAll
@@ -1139,7 +1182,50 @@ function renderCardDetailModal() {
   `;
 }
 
-/* ==================== BACKUP EXPORT / IMPORT ==================== */
+/* ==================== EXCEL & JSON BACKUP EXPORT / IMPORT ==================== */
+
+function handleExportExcel() {
+  try {
+    const xml = buildMacaronExcelXml(state.data);
+    const blob = new Blob([xml], { type: 'application/vnd.ms-excel;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `信用卡消費與回饋留存表-${getTodayYMD()}.xls`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('已下載馬卡龍粉彩 Excel 留存表 (.xls)');
+  } catch (err) {
+    showToast(err.message || 'Excel 匯出失敗');
+  }
+}
+
+function handleImportExcelFileChange(e) {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const { data, importedCount, skippedCardCount, prunedCount } =
+        importTransactionsFromExcelText(reader.result, state.data);
+      state.data = data;
+      persistAndRender();
+      const extraNotes = [];
+      if (skippedCardCount > 0) extraNotes.push(`${skippedCardCount} 列無對應卡片已略過`);
+      if (prunedCount > 0) extraNotes.push(`${prunedCount} 筆超過半年舊紀錄已略過`);
+      showToast(
+        `已從 Excel 同步 ${importedCount} 筆消費與入帳狀態${extraNotes.length ? `（${extraNotes.join('、')}）` : ''}`
+      );
+    } catch (err) {
+      showToast(`Excel 匯入失敗：${err.message || '格式不正確'}`);
+    }
+  };
+  reader.readAsText(file, 'utf-8');
+}
 
 function handleExportJson() {
   const json = buildExportJson(state.data);
@@ -1231,6 +1317,16 @@ function bindEvents() {
 
     if (e.target.classList.contains('modal-backdrop')) {
       e.target.hidden = true;
+      return;
+    }
+
+    const creditToggleBtn = e.target.closest('[data-toggle-credit-tx]');
+    if (creditToggleBtn) {
+      e.stopPropagation();
+      toggleRuleCreditedStatus(
+        creditToggleBtn.dataset.toggleCreditTx,
+        creditToggleBtn.dataset.toggleCreditRule
+      );
       return;
     }
 
@@ -1455,7 +1551,11 @@ function bindEvents() {
 
   $('#filter-card').addEventListener('change', renderHistory);
   $('#filter-period').addEventListener('change', renderHistory);
+  $('#filter-credited')?.addEventListener('change', renderHistory);
   $('#filter-search-input').addEventListener('input', renderHistory);
+
+  $('#btn-export-excel').addEventListener('click', handleExportExcel);
+  $('#input-import-excel').addEventListener('change', handleImportExcelFileChange);
 
   $('#btn-export-json').addEventListener('click', handleExportJson);
   $('#btn-copy-json').addEventListener('click', handleCopyJson);
@@ -1520,7 +1620,7 @@ function bindEvents() {
   $('#btn-clear-all').addEventListener('click', () => {
     openConfirm({
       title: '清空全部資料',
-      message: '確定要清空所有信用卡與消費紀錄嗎？建議先匯出 JSON 備份檔案，清空後無法復原。',
+      message: '確定要清空所有信用卡與消費紀錄嗎？建議先下載 Excel 留存表或 JSON 備份檔案，清空後無法復原。',
       confirmText: '確認清空',
       onConfirm: () => {
         state.data = { version: 1, cards: [], transactions: [] };
@@ -1541,7 +1641,7 @@ function bindEvents() {
 function registerServiceWorker() {
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=5').catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=7').catch(() => {});
     });
   }
 }
