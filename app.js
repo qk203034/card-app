@@ -121,16 +121,38 @@ function getCardDisplayCycleKey(card) {
   return state.selectedMonthYM;
 }
 
-function toggleRuleCreditedStatus(txId, ruleId) {
-  const tx = state.data.transactions.find((t) => t.id === txId);
-  if (!tx) return;
-  if (!tx.creditedRules || typeof tx.creditedRules !== 'object') {
-    tx.creditedRules = {};
+/**
+ * 整批切換某一張卡在某個預計入帳年月的全部回饋入帳狀態
+ */
+function toggleBatchCreditedStatus(cardId, payoutYM) {
+  const summary = computeDashboardSummary(
+    state.data.cards,
+    state.data.transactions,
+    state.selectedMonthYM
+  );
+  const group = summary.payoutBatchGroups.find(
+    (g) => g.cardId === cardId && g.payoutYM === payoutYM
+  );
+  if (!group || group.items.length === 0) return;
+
+  const targetState = !group.isAllCredited;
+  const txMap = new Map(state.data.transactions.map((t) => [t.id, t]));
+
+  for (const item of group.items) {
+    const tx = txMap.get(item.txId);
+    if (!tx) continue;
+    if (!tx.creditedRules || typeof tx.creditedRules !== 'object') {
+      tx.creditedRules = {};
+    }
+    tx.creditedRules[item.ruleId] = targetState;
   }
-  const nextVal = !tx.creditedRules[ruleId];
-  tx.creditedRules[ruleId] = nextVal;
+
   persistAndRender();
-  showToast(nextVal ? '☑ 已打勾確認「已入帳」' : '☐ 已改回「未入帳」');
+  showToast(
+    targetState
+      ? `☑ 已勾選「${group.cardName} (${payoutYM})」共 ${formatNum(group.totalAmount)} 元已入帳`
+      : `☐ 已取消「${group.cardName} (${payoutYM})」已入帳勾選`
+  );
 }
 
 /* ==================== RENDERING ==================== */
@@ -153,10 +175,6 @@ function renderDashboard() {
   const totalPayout = summary.timeline.reduce((acc, b) => acc + b.total, 0);
   const segWidths = summary.timeline.map((b) =>
     totalPayout > 0 ? Math.max(b.total > 0 ? 4 : 0, (b.total / totalPayout) * 100) : 0
-  );
-
-  const allDetails = summary.timeline.flatMap((b) =>
-    b.details.map((d) => ({ ...d, bucketKey: b.key }))
   );
 
   $('#dashboard-summary-container').innerHTML = `
@@ -212,7 +230,7 @@ function renderDashboard() {
 
       <div class="timeline-card">
         <div class="timeline-head">
-          <span class="timeline-title">預計入帳時間軸 / 入帳進度</span>
+          <span class="timeline-title">預計入帳時間軸 / 整批打勾確認</span>
           <span class="timeline-sub">已入帳 ${formatMoney(summary.monthCreditedReward)} · 待入帳 ${formatMoney(summary.monthUncreditedReward)}</span>
         </div>
         <div class="timeline-bar" aria-hidden="true">
@@ -232,18 +250,37 @@ function renderDashboard() {
             )
             .join('')}
         </div>
-        ${
-          allDetails.length > 0
-            ? `<div class="timeline-details">
-                ${allDetails
-                  .map(
-                    (d) =>
-                      `<span class="timeline-detail-chip">${escapeHtml(d.label)}：<strong>${formatMoney(d.amount)}</strong></span>`
-                  )
-                  .join('')}
-              </div>`
-            : `<div class="timeline-details"><span class="timeline-detail-chip">本月尚無預計入帳回饋</span></div>`
-        }
+
+        <div class="batch-credit-list">
+          ${
+            summary.payoutBatchGroups.length > 0
+              ? summary.payoutBatchGroups
+                  .map((grp) => {
+                    const theme = getThemeById(grp.themeId);
+                    return `
+                      <button
+                        type="button"
+                        class="batch-credit-row ${grp.isAllCredited ? 'is-credited' : ''}"
+                        data-toggle-batch-card="${escapeHtml(grp.cardId)}"
+                        data-toggle-batch-ym="${escapeHtml(grp.payoutYM)}"
+                        aria-pressed="${grp.isAllCredited ? 'true' : 'false'}"
+                      >
+                        <span class="batch-check-box" aria-hidden="true">${grp.isAllCredited ? '✓' : ''}</span>
+                        <span class="batch-row-main">
+                          <span class="batch-row-top">
+                            <span class="tx-card-badge" style="background:${theme.bg}; color:${theme.ink};">${escapeHtml(grp.cardName)}</span>
+                            <span class="batch-timing-text">${escapeHtml(grp.dynamicCountdown)}</span>
+                          </span>
+                          <span class="batch-row-sub">${escapeHtml(grp.payoutLabel)} · 共 ${grp.items.length} 項回饋</span>
+                        </span>
+                        <strong class="batch-row-amount num">${grp.isAllCredited ? '已入帳 ' : '共 '}${formatNum(grp.totalAmount)} 元</strong>
+                      </button>
+                    `;
+                  })
+                  .join('')
+              : `<div class="timeline-details" style="border-top:none; padding-top:4px; margin-top:4px;"><span class="timeline-detail-chip">本月尚無預計入帳回饋</span></div>`
+          }
+        </div>
       </div>
     </section>
   `;
@@ -390,18 +427,9 @@ function renderTransactionCard(tx, card, txResult) {
               ${breakdowns
                 .map(
                   (b) => `
-                  <button
-                    type="button"
-                    class="tx-rule-pill tx-credit-toggle ${b.isCredited ? 'is-credited' : ''} ${b.hitCapThisTx || b.alreadyCappedBefore ? 'is-capped' : ''}"
-                    data-toggle-credit-tx="${escapeHtml(tx.id)}"
-                    data-toggle-credit-rule="${escapeHtml(b.ruleId)}"
-                    title="點擊切換已入帳 / 未入帳狀態"
-                  >
-                    <span class="credit-check-icon">${b.isCredited ? '☑' : '☐'}</span>
-                    <span>
-                      ${escapeHtml(b.ruleName)} ${b.rate}%：+${formatNum(b.awarded)}元（${b.isCredited ? '已入帳' : escapeHtml(b.dynamicCountdown)}${b.hitCapThisTx ? '·達上限' : b.alreadyCappedBefore ? '·已滿額' : ''}）
-                    </span>
-                  </button>
+                  <span class="tx-rule-pill ${b.isCredited ? 'is-credited' : ''} ${b.hitCapThisTx || b.alreadyCappedBefore ? 'is-capped' : ''}">
+                    ${b.isCredited ? '☑ ' : ''}${escapeHtml(b.ruleName)} ${b.rate}%：+${formatNum(b.awarded)}元（${b.isCredited ? '已入帳' : escapeHtml(b.dynamicCountdown)}${b.hitCapThisTx ? '·達上限' : b.alreadyCappedBefore ? '·已滿額' : ''}）
+                  </span>
                 `
                 )
                 .join('')}
@@ -410,7 +438,6 @@ function renderTransactionCard(tx, card, txResult) {
       }
 
       <div class="tx-item-actions">
-        <span style="font-size:0.72rem; color:var(--ink-muted); margin-right:auto; align-self:center;">點擊上方回饋膠囊可打勾確認入帳</span>
         <button type="button" class="btn-soft-pill btn-xs" data-edit-tx="${escapeHtml(tx.id)}">修改</button>
         <button type="button" class="btn-danger-soft btn-xs" data-delete-tx="${escapeHtml(tx.id)}">刪除</button>
       </div>
@@ -1196,7 +1223,7 @@ function handleExportExcel() {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast('已下載馬卡龍粉彩 Excel 留存表 (.xls)');
+    showToast('已下載馬卡龍粉彩 Excel 留存表（可儲存到 Google 雲端硬碟）');
   } catch (err) {
     showToast(err.message || 'Excel 匯出失敗');
   }
@@ -1320,12 +1347,12 @@ function bindEvents() {
       return;
     }
 
-    const creditToggleBtn = e.target.closest('[data-toggle-credit-tx]');
-    if (creditToggleBtn) {
+    const batchToggleBtn = e.target.closest('[data-toggle-batch-card]');
+    if (batchToggleBtn) {
       e.stopPropagation();
-      toggleRuleCreditedStatus(
-        creditToggleBtn.dataset.toggleCreditTx,
-        creditToggleBtn.dataset.toggleCreditRule
+      toggleBatchCreditedStatus(
+        batchToggleBtn.dataset.toggleBatchCard,
+        batchToggleBtn.dataset.toggleBatchYm
       );
       return;
     }
@@ -1641,7 +1668,7 @@ function bindEvents() {
 function registerServiceWorker() {
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=7').catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=8').catch(() => {});
     });
   }
 }

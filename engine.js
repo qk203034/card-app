@@ -1,7 +1,7 @@
 /**
  * 個人信用卡回饋與額度追蹤 - 核心計算引擎
  * 支援：日曆月 / 自訂結帳日週期、多層次回饋規則、無條件捨去/四捨五入、
- * 動態上限扣減、絕對入帳年月 (YYYY-MM) 隨今天日期自動倒數更新、以及已入帳/未入帳統計。
+ * 動態上限扣減、絕對入帳年月 (YYYY-MM) 隨今天日期自動倒數更新，以及「卡片 × 入帳期別」分組打勾彙整。
  */
 
 export const MACARON_THEMES = [
@@ -234,7 +234,7 @@ export function resolvePayoutInfo(rule, refMonthYM, cycleKey = null) {
   else if (monthDiff === 1) bucket = 'next';
   else bucket = 'future';
 
-  let dynamicCountdown = `${payoutYM} 入帳`;
+  let dynamicCountdown = `預計 ${payoutYM} 入帳`;
   if (monthDiff < 0) dynamicCountdown = `已到期 (${payoutYM})`;
   else if (monthDiff === 0) dynamicCountdown = `本月入帳 (${payoutYM})`;
   else if (monthDiff === 1) dynamicCountdown = `次月入帳 (${payoutYM})`;
@@ -506,10 +506,12 @@ export function previewExpenseAllocation(card, allTransactions, draftTx, editing
 }
 
 /**
- * 計算首頁頂部總覽區（動態相對於當下檢視月份，並區分已入帳 vs 未入帳）
+ * 計算首頁頂部總覽區：
+ * 產生「卡片 × 預計入帳年月」批次打勾群組 (payoutBatchGroups)，讓使用者一鍵整批確認入帳
  */
 export function computeDashboardSummary(cards, transactions, monthYM = getCurrentMonthYM()) {
-  const allTxResults = computeAllTransactionResults(cards, transactions, monthYM);
+  const realCurrentYM = getCurrentMonthYM();
+  const allTxResults = computeAllTransactionResults(cards, transactions, realCurrentYM);
   const cardMap = new Map(cards.map((c) => [c.id, c]));
 
   let monthTotalSpend = 0;
@@ -518,9 +520,9 @@ export function computeDashboardSummary(cards, transactions, monthYM = getCurren
   let monthUncreditedReward = 0;
 
   const buckets = {
-    current: { key: 'current', title: '當期 / 本月入帳', total: 0, items: new Map() },
-    next: { key: 'next', title: '次期 / 次月入帳', total: 0, items: new Map() },
-    future: { key: 'future', title: '次次期 / 未來入帳', total: 0, items: new Map() },
+    current: { key: 'current', title: '當期 / 本月入帳', total: 0 },
+    next: { key: 'next', title: '次期 / 次月入帳', total: 0 },
+    future: { key: 'future', title: '次次期 / 未來入帳', total: 0 },
   };
 
   const cardStatsMap = new Map();
@@ -534,6 +536,9 @@ export function computeDashboardSummary(cards, transactions, monthYM = getCurren
       rulesMap: new Map(),
     });
   }
+
+  // Batch groups keyed by `${cardId}::${payoutYM}`
+  const batchGroupMap = new Map();
 
   const monthTxs = transactions.filter((tx) => tx.date && tx.date.startsWith(monthYM));
 
@@ -564,31 +569,49 @@ export function computeDashboardSummary(cards, transactions, monthYM = getCurren
       const bucket = buckets[rb.payoutBucket] || buckets.future;
       bucket.total += rb.awarded;
 
-      const detailKey = `${card ? card.name + ' · ' : ''}${rb.dynamicCountdown}`;
-      const existing = bucket.items.get(detailKey) || {
-        label: detailKey,
-        amount: 0,
-        sources: new Set(),
-      };
-      existing.amount += rb.awarded;
-      if (card) existing.sources.add(card.name);
-      bucket.items.set(detailKey, existing);
+      const batchKey = `${tx.cardId}::${rb.payoutYM}`;
+      if (!batchGroupMap.has(batchKey)) {
+        batchGroupMap.set(batchKey, {
+          batchKey,
+          cardId: tx.cardId,
+          cardName: card ? card.name : '未知卡片',
+          themeId: card ? card.themeId : 'strawberry',
+          payoutYM: rb.payoutYM,
+          dynamicCountdown: rb.dynamicCountdown,
+          payoutLabel: rb.payoutLabel,
+          totalAmount: 0,
+          creditedAmount: 0,
+          uncreditedAmount: 0,
+          items: [],
+        });
+      }
+      const grp = batchGroupMap.get(batchKey);
+      grp.totalAmount += rb.awarded;
+      if (rb.isCredited) grp.creditedAmount += rb.awarded;
+      else grp.uncreditedAmount += rb.awarded;
+      grp.items.push({ txId: tx.id, ruleId: rb.ruleId, isCredited: rb.isCredited });
     }
   }
 
-  const timeline = ['current', 'next', 'future'].map((key) => {
-    const b = buckets[key];
-    return {
-      key: b.key,
-      title: b.title,
-      total: b.total,
-      details: Array.from(b.items.values()).map((item) => ({
-        label: item.label,
-        amount: item.amount,
-        sources: Array.from(item.sources),
-      })),
-    };
-  });
+  const timeline = ['current', 'next', 'future'].map((key) => ({
+    key: buckets[key].key,
+    title: buckets[key].title,
+    total: buckets[key].total,
+  }));
+
+  // Order batch groups by card order then payoutYM
+  const cardOrderMap = new Map(cards.map((c, idx) => [c.id, idx]));
+  const payoutBatchGroups = Array.from(batchGroupMap.values())
+    .map((grp) => ({
+      ...grp,
+      isAllCredited: grp.items.length > 0 && grp.uncreditedAmount === 0,
+    }))
+    .sort((a, b) => {
+      const ca = cardOrderMap.get(a.cardId) ?? 999;
+      const cb = cardOrderMap.get(b.cardId) ?? 999;
+      if (ca !== cb) return ca - cb;
+      return a.payoutYM.localeCompare(b.payoutYM);
+    });
 
   const cardBreakdown = Array.from(cardStatsMap.values())
     .filter((item) => item.spend > 0 || item.reward > 0)
@@ -615,6 +638,7 @@ export function computeDashboardSummary(cards, transactions, monthYM = getCurren
     effectiveRate,
     txCount: monthTxs.length,
     timeline,
+    payoutBatchGroups,
     cardBreakdown,
     allTxResults,
   };
